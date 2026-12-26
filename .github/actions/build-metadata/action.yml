@@ -41,6 +41,7 @@ runs:
         SUMMARY_BASE: ${{ inputs.summary_base }}
         ARTIFACT_URL: ${{ inputs.artifact_url }}
         ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
+        NOMOUNT_COMMIT: ${{ inputs.nomount_commit }}
       run: |
         set -euo pipefail
 
@@ -243,7 +244,7 @@ runs:
             status: $status
           }' > "$metadata_file"
 
-        jq -e '
+        if ! jq -e '
           .status == "Build-verified only" and
           (.root.manager | length > 0) and
           (.root.version | length > 0) and
@@ -255,7 +256,20 @@ runs:
           .catalog.device_compatibility == "not-validated" and
           .catalog.flashability == "not-guaranteed" and
           .catalog.boot == "not-guaranteed"
-        ' "$metadata_file" > /dev/null || { echo "ERROR: build metadata validation failed (see $metadata_file)" >&2; exit 1; }
+        ' "$metadata_file" > /dev/null; then
+          echo "ERROR: build metadata validation failed (see $metadata_file)" >&2
+          jq -r '
+            "status=" + (.status // "N/A"),
+            "root_manager=" + (.root.manager // "N/A"),
+            "root_version=" + (.root.version // "N/A"),
+            "susfs_revision=" + (.susfs_revision // "N/A"),
+            "kernel_source_commit=" + (.kernel_source_commit // "N/A"),
+            "artifact_url=" + (.artifact_url // "N/A"),
+            "sha256=" + (.sha256 // "N/A"),
+            "catalog=" + (.catalog | tostring)
+          ' "$metadata_file" >&2
+          exit 1
+        fi
         if [ "$NOMOUNT_ENABLED" = "true" ]; then
           jq -e '
             (.nomount_commit | test("^[0-9a-f]{40}$")) and
